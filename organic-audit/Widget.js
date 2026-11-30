@@ -151,6 +151,13 @@ define([
       }
     },
 
+    _EDGE_PRESET_DESCS: {
+      auto: "手繪微幅凸出鄰地（< 1 m²，或 < 25 m² 且占該框 < 5%）自動略過；真實大面積跨多筆地號仍會保留扣除。",
+      dominant: "每張圖框只扣除重疊面積最大的那一筆地籍，其餘鄰地略過（適合單筆獨立田區，不希望分拆到鄰地時使用）。",
+      strict: "只要圖框與地籍有空間重疊就全數計入扣除（0 m² / 0%），適合圖框已精準貼齊地籍線時使用。",
+      custom: "手動微調下方壓邊面積、占比與多地籍歸屬方式，設定會同時套用於「查核繪製」自動切除與「對地籍結算」。"
+    },
+
     _initThresholdInputs: function () {
       if (this.inputSliverM2 && this.config.sliverThresholdM2 !== undefined) {
         this.inputSliverM2.value = String(this.config.sliverThresholdM2);
@@ -164,6 +171,54 @@ define([
       if (this.selectAttributionMode && this.config.attributionMode) {
         this.selectAttributionMode.value = this.config.attributionMode;
       }
+      if (this.selectEdgePreset) {
+        var t = this._getThresholdSettings();
+        var attrMode = this.selectAttributionMode ? this.selectAttributionMode.value : (this.config.attributionMode || "threshold");
+        var preset = "custom";
+        if (attrMode === "dominant") {
+          preset = "dominant";
+        } else if (t.minSliverM2 === 0 && t.maxProtrudeM2 === 0 && t.maxProtrudePct === 0) {
+          preset = "strict";
+        } else if (t.minSliverM2 === 1 && t.maxProtrudeM2 === 25 && t.maxProtrudePct === 5) {
+          preset = "auto";
+        }
+        this.selectEdgePreset.value = preset;
+        this._applyEdgePreset(preset, false);
+      }
+    },
+
+    _applyEdgePreset: function (preset, refreshPreview) {
+      if (preset === "auto") {
+        if (this.inputSliverM2) this.inputSliverM2.value = "1.0";
+        if (this.inputProtrudeM2) this.inputProtrudeM2.value = "25";
+        if (this.inputProtrudePct) this.inputProtrudePct.value = "5";
+        if (this.selectAttributionMode) this.selectAttributionMode.value = "threshold";
+      } else if (preset === "dominant") {
+        if (this.inputSliverM2) this.inputSliverM2.value = "1.0";
+        if (this.inputProtrudeM2) this.inputProtrudeM2.value = "0";
+        if (this.inputProtrudePct) this.inputProtrudePct.value = "0";
+        if (this.selectAttributionMode) this.selectAttributionMode.value = "dominant";
+      } else if (preset === "strict") {
+        if (this.inputSliverM2) this.inputSliverM2.value = "0";
+        if (this.inputProtrudeM2) this.inputProtrudeM2.value = "0";
+        if (this.inputProtrudePct) this.inputProtrudePct.value = "0";
+        if (this.selectAttributionMode) this.selectAttributionMode.value = "threshold";
+      }
+
+      if (this.customEdgeBox) {
+        this.customEdgeBox.style.display = (preset === "custom") ? "block" : "none";
+      }
+      if (this.edgePresetDesc) {
+        this.edgePresetDesc.textContent = this._EDGE_PRESET_DESCS[preset] || this._EDGE_PRESET_DESCS.auto;
+      }
+      if (refreshPreview) {
+        this._onThresholdChanged();
+      }
+    },
+
+    _onEdgePresetChanged: function () {
+      var preset = this.selectEdgePreset ? this.selectEdgePreset.value : "auto";
+      this._applyEdgePreset(preset, true);
     },
 
     _getThresholdSettings: function () {
