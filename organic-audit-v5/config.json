@@ -1,0 +1,32 @@
+{
+  "parcelLayerUrl": "https://gisportal.moa.gov.tw/geoserver/rest/services/Hosted/有機農業獎勵抽查_0513/FeatureServer/0",
+  "orangeTestUrl": "https://gisportal.moa.gov.tw/geoserver/rest/services/Hosted/有機農業抽查繪製_測試/FeatureServer/0",
+  "greenTestUrl": "https://gisportal.moa.gov.tw/geoserver/rest/services/Hosted/有機農業抽查_合格_繪製圖層_測試/FeatureServer/0",
+  "orangeProdUrl": "https://gisportal.moa.gov.tw/geoserver/rest/services/Hosted/有機農業抽查繪製/FeatureServer/0",
+  "greenProdUrl": "https://gisportal.moa.gov.tw/geoserver/rest/services/Hosted/有機農業抽查_合格_繪製圖層/FeatureServer/4",
+  "sliverThresholdM2": 1.0,
+  "protrudeMaxM2": 25.0,
+  "protrudeMaxPct": 5.0,
+  "attributionMode": "threshold",
+  "orangeReasons": [
+    "道路",
+    "建物",
+    "水泥鋪面",
+    "水池",
+    "蓄水池",
+    "河道",
+    "溝渠",
+    "闊葉林",
+    "雜木",
+    "設施",
+    "未種植",
+    "非驗證作物"
+  ],
+  "greenReasons": [
+    "地籍圖調整",
+    "依證書面積",
+    "依耕作協議面積",
+    "扣除後合格範圍",
+    "依國土現況調查"
+  ]
+}

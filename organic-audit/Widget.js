@@ -64,6 +64,7 @@ define([
     _previewQuerySeq: 0,
     _previewParcelItems: null,
     _previewPromise: null,
+    _previewFailed: false,
 
     postCreate: function () {
       this.inherited(arguments);
@@ -78,7 +79,7 @@ define([
       this._editToolbar = new Edit(this.map);
       var onEditChanged = lang.hitch(this, function () {
         if (this._sketchLayer.graphics.length > 0) {
-          this._processGeometry(this._sketchLayer.graphics[0].geometry);
+          this._processGeometry(this._sketchLayer.graphics[0].geometry, true);
         }
       });
       ["graphic-move-stop", "vertex-move-stop", "vertex-delete", "vertex-add"].forEach(lang.hitch(this, function (evName) {
@@ -327,6 +328,18 @@ define([
       }
     },
 
+    _safeSimplify: function (geom) {
+      if (!geom) {
+        return geom;
+      }
+      try {
+        if (typeof geometryEngine.simplify === "function") {
+          return geometryEngine.simplify(geom) || geom;
+        }
+      } catch (e) {}
+      return geom;
+    },
+
     // ====== 頁籤與模式切換 ======
     _onSwitchTabDraw: function () {
       this.tabDrawBtn.className = "oa-tab is-active";
@@ -506,6 +519,8 @@ define([
         this._isEditingActive = true;
         this._setWebMapPopupEnabled(false);
         this._editToolbar.activate(Edit.EDIT_VERTICES | Edit.MOVE, this._sketchLayer.graphics[0]);
+      } else {
+        this._setWebMapPopupEnabled(true);
       }
       this.drawHintText.textContent = "已載入 OID " + this._editingOid + "，可直接拖曳頂點或修改屬性後儲存（編輯期間已暫停地圖 Pop-up）。";
       this._setDrawStatus("", false);
@@ -537,10 +552,12 @@ define([
       this._sketchLayer.add(new Graphic(this._currentMapGeom, sym));
     },
 
-    _processGeometry: function (geom) {
+    _processGeometry: function (geom, skipSketchRefresh) {
       this._currentMapGeom = geom;
-      this._current3826Poly = this._to3826Polygon(geom);
-      this._refreshSketchGraphic();
+      this._current3826Poly = this._safeSimplify(this._to3826Polygon(geom));
+      if (!skipSketchRefresh) {
+        this._refreshSketchGraphic();
+      }
 
       var m2 = this._planarAreaM2(this._current3826Poly);
       var ha = m2 / 10000.0;
@@ -554,6 +571,7 @@ define([
     _queryParcelPreview: function (mapGeom, poly3826) {
       var seq = ++this._previewQuerySeq;
       this._previewParcelItems = [];
+      this._previewFailed = false;
       if (this.autoClipRow) {
         this.autoClipRow.style.display = "none";
       }
@@ -663,6 +681,7 @@ define([
         if (seq !== this._previewQuerySeq) {
           return;
         }
+        this._previewFailed = true;
         this.parcelPreviewBox.innerHTML = '<div class="oa-muted">查詢 0513 失敗：' + this._esc(err.message || err) + '</div>';
       }));
     },
@@ -673,6 +692,7 @@ define([
       this._previewQuerySeq++;
       this._previewParcelItems = [];
       this._previewPromise = null;
+      this._previewFailed = false;
       this._sketchLayer.clear();
       this._currentMapGeom = null;
       this._current3826Poly = null;
@@ -733,7 +753,7 @@ define([
     },
 
     _getClippedSavePolygon: function () {
-      var poly = this._current3826Poly;
+      var poly = this._safeSimplify(this._current3826Poly);
       if (!poly || !this.chkAutoClipProtrusion || !this.chkAutoClipProtrusion.checked) {
         return { ok: true, poly: poly, clipped: false };
       }
@@ -747,11 +767,20 @@ define([
       if (cutGeoms.length === 0) {
         return { ok: true, poly: poly, clipped: false };
       }
-      var cutUnion = cutGeoms.length === 1 ? cutGeoms[0] : geometryEngine.union(cutGeoms);
-      if (!cutUnion) {
-        return { ok: true, poly: poly, clipped: false };
+      var diffGeom = null;
+      try {
+        var cutUnion = cutGeoms.length === 1 ? cutGeoms[0] : geometryEngine.union(cutGeoms);
+        cutUnion = this._safeSimplify(cutUnion);
+        if (!cutUnion) {
+          return { ok: true, poly: poly, clipped: false };
+        }
+        diffGeom = this._safeSimplify(geometryEngine.difference(poly, cutUnion));
+      } catch (e) {
+        return {
+          ok: false,
+          message: "壓邊鄰地幾何裁切失敗（" + (e && e.message ? e.message : e) + "），請取消「儲存時自動切除」或調整繪製範圍後再試。"
+        };
       }
-      var diffGeom = geometryEngine.difference(poly, cutUnion);
       if (!diffGeom || !diffGeom.rings || !diffGeom.rings.length || this._planarAreaM2(diffGeom) < 0.01) {
         return {
           ok: false,
@@ -817,9 +846,14 @@ define([
           return;
         }
         var savedOid = arr[0].objectId;
+        var previewWasFailed = this._previewFailed;
         this._refreshMapLayerByUrl(targetUrl);
         this._onResetDraft();
-        var clipNote = pack.clipped ? "（已自動切除未勾選之壓邊鄰地）" : "";
+        var clipNote = pack.clipped
+          ? "（已自動切除未勾選之壓邊鄰地）"
+          : (previewWasFailed && this.chkAutoClipProtrusion && this.chkAutoClipProtrusion.checked
+            ? "（註：0513 查詢失敗，未執行壓邊自動切除）"
+            : "");
         this._setDrawStatus("已儲存成功（OID: " + savedOid + "）" + clipNote + "！可繼續畫下一筆。", false);
       }), lang.hitch(this, function (err) {
         this._setDrawStatus("儲存失敗：" + (err.message || err), true);
@@ -902,6 +936,7 @@ define([
           outFields: "*",
           returnGeometry: "true",
           outSR: "3826",
+          orderByFields: "objectid ASC",
           resultOffset: offset,
           resultRecordCount: 2000
         };
@@ -1022,13 +1057,13 @@ define([
         var allPolys = [];
         orangeFeats.forEach(lang.hitch(this, function (f) {
           if (f.geometry && f.geometry.rings) {
-            f._p3826 = this._to3826Polygon(f.geometry, 3826);
+            f._p3826 = this._safeSimplify(this._to3826Polygon(f.geometry, 3826));
             if (f._p3826) allPolys.push(f._p3826);
           }
         }));
         greenFeats.forEach(lang.hitch(this, function (f) {
           if (f.geometry && f.geometry.rings) {
-            f._p3826 = this._to3826Polygon(f.geometry, 3826);
+            f._p3826 = this._safeSimplify(this._to3826Polygon(f.geometry, 3826));
             if (f._p3826) allPolys.push(f._p3826);
           }
         }));
@@ -1223,7 +1258,7 @@ define([
           : (greenHa > 0 ? "僅綠框合格/調整" : "僅橘框扣除");
 
         grp.rows.forEach(lang.hitch(this, function (r) {
-          var decl = (r["面積"] !== null && r["面積"] !== undefined) ? Number(r["面積"]) : null;
+          var decl = (r["面積"] !== null && r["面積"] !== undefined && r["面積"] !== "") ? Number(r["面積"]) : null;
           var afterDecl = decl !== null && !isNaN(decl) ? Math.max(0, decl - deductHa).toFixed(4) : "";
           var afterGreen = greenHa > 0 ? Math.max(0, greenHa - deductInGreenHa).toFixed(4) : "";
           var rowOid = (r.objectid !== null && r.objectid !== undefined) ? r.objectid : valOrEmpty(r.OBJECTID);
