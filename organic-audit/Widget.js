@@ -191,11 +191,11 @@ define([
       return [x, y];
     },
 
-    _to3826Polygon: function (geom) {
-      if (!geom || !geom.rings) {
+    _to3826Polygon: function (geom, fallbackWkid) {
+      if (!geom || !geom.rings || !geom.rings.length) {
         return null;
       }
-      var wkid = geom.spatialReference ? (geom.spatialReference.latestWkid || geom.spatialReference.wkid) : 3857;
+      var wkid = (geom.spatialReference && (geom.spatialReference.latestWkid || geom.spatialReference.wkid)) || fallbackWkid || 3857;
       if (wkid === 3826 || wkid === 102443) {
         return new Polygon({
           rings: geom.rings,
@@ -204,7 +204,14 @@ define([
       }
       var geoGeom = geom;
       if (wkid === 3857 || wkid === 102100) {
-        geoGeom = webMercatorUtils.webMercatorToGeographic(geom);
+        var poly3857 = geom.toJson ? geom : new Polygon({
+          rings: geom.rings,
+          spatialReference: { wkid: 102100 }
+        });
+        geoGeom = webMercatorUtils.webMercatorToGeographic(poly3857);
+      }
+      if (!geoGeom || !geoGeom.rings) {
+        return null;
       }
       var outRings = [];
       for (var i = 0; i < geoGeom.rings.length; i++) {
@@ -714,6 +721,9 @@ define([
         var batch = chunks[idx++];
         this._setSettleStatus("正在對位 0513 申報地籍（批次 " + idx + " / " + chunks.length + "）...", false);
         var unionGeom = batch.length === 1 ? batch[0] : geometryEngine.union(batch);
+        if (!unionGeom || !unionGeom.rings) {
+          return runNext();
+        }
         return esriRequest({
           url: this.config.parcelLayerUrl + "/query",
           content: {
@@ -769,14 +779,14 @@ define([
         var allPolys = [];
         orangeFeats.forEach(lang.hitch(this, function (f) {
           if (f.geometry && f.geometry.rings) {
-            f._p3826 = this._to3826Polygon(f.geometry);
-            allPolys.push(f._p3826);
+            f._p3826 = this._to3826Polygon(f.geometry, 3826);
+            if (f._p3826) allPolys.push(f._p3826);
           }
         }));
         greenFeats.forEach(lang.hitch(this, function (f) {
           if (f.geometry && f.geometry.rings) {
-            f._p3826 = this._to3826Polygon(f.geometry);
-            allPolys.push(f._p3826);
+            f._p3826 = this._to3826Polygon(f.geometry, 3826);
+            if (f._p3826) allPolys.push(f._p3826);
           }
         }));
 
@@ -805,7 +815,8 @@ define([
         }
         addrGroups[addr].rows.push(a);
         if (pf.geometry && pf.geometry.rings) {
-          addrGroups[addr].geoms3826.push(this._to3826Polygon(pf.geometry));
+          var p3826 = this._to3826Polygon(pf.geometry, 3826);
+          if (p3826) addrGroups[addr].geoms3826.push(p3826);
         }
       }));
 
