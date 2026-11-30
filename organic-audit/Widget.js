@@ -16,7 +16,7 @@ define([
   "esri/Color",
   "esri/geometry/Polygon",
   "esri/geometry/Extent",
-  "esri/geometry/SpatialReference",
+  "esri/SpatialReference",
   "esri/geometry/geometryEngine",
   "esri/geometry/webMercatorUtils",
   "esri/request"
