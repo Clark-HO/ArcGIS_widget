@@ -273,12 +273,6 @@
   flex-shrink: 0;
 }
 
-.oa-input-xs {
-  width: 56px;
-  text-align: right;
-  flex-shrink: 0;
-}
-
 .oa-subbox {
   background: #f8fafc;
   border: 1px solid #cbd5e1;
@@ -359,8 +353,17 @@
   background: #ffffff;
 }
 
-.oa-input-sm {
-  width: 80px;
+.oa-input-sm,
+.oa-input.oa-input-sm {
+  width: 72px;
+  flex: 0 0 72px;
+  text-align: right;
+}
+
+.oa-input-xs,
+.oa-input.oa-input-xs {
+  width: 56px;
+  flex: 0 0 56px;
   text-align: right;
 }
 
