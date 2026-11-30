@@ -1,0 +1,119 @@
+<div class="oa-root">
+  <!-- 頁籤列 -->
+  <div class="oa-tabs">
+    <button type="button" class="oa-tab is-active" data-dojo-attach-point="tabDrawBtn" data-dojo-attach-event="onclick:_onSwitchTabDraw">查核繪製</button>
+    <button type="button" class="oa-tab" data-dojo-attach-point="tabExportBtn" data-dojo-attach-event="onclick:_onSwitchTabExport">對地籍結算下載</button>
+  </div>
+
+  <!-- 分頁 1：查核繪製 -->
+  <div class="oa-pane" data-dojo-attach-point="paneDraw">
+    <div class="oa-section">
+      <div class="oa-label">1. 選擇畫圖模式</div>
+      <div class="oa-mode-grid">
+        <button type="button" class="oa-mode-btn oa-mode-orange is-selected" data-dojo-attach-point="btnModeOrange" data-dojo-attach-event="onclick:_onSelectOrangeMode">
+          <span class="oa-swatch oa-swatch-orange"></span>
+          <span>扣除範圍（橘框）<small>自動帶入「不合格」</small></span>
+        </button>
+        <button type="button" class="oa-mode-btn oa-mode-green" data-dojo-attach-point="btnModeGreen" data-dojo-attach-event="onclick:_onSelectGreenMode">
+          <span class="oa-swatch oa-swatch-green"></span>
+          <span>合格／地籍調整（綠框）<small>自動帶入「合格」</small></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="oa-section">
+      <div class="oa-label">2. 地圖繪製或選取既有圖框</div>
+      <div class="oa-btn-row">
+        <button type="button" class="oa-btn oa-btn-primary" data-dojo-attach-point="btnStartDraw" data-dojo-attach-event="onclick:_onStartDraw">在地圖畫新範圍</button>
+        <button type="button" class="oa-btn" data-dojo-attach-point="btnPickFeature" data-dojo-attach-event="onclick:_onPickFeature">點選圖框修改</button>
+        <button type="button" class="oa-btn oa-btn-ghost" data-dojo-attach-point="btnCancelDraw" data-dojo-attach-event="onclick:_onResetDraft">清除</button>
+      </div>
+      <div class="oa-hint" data-dojo-attach-point="drawHintText">點「在地圖畫新範圍」後於圖面左鍵逐點勾勒，雙擊完成。</div>
+    </div>
+
+    <!-- 即時計算與對位結果 -->
+    <div class="oa-card" data-dojo-attach-point="measureCard" style="display:none;">
+      <div class="oa-measure-row">
+        <div>
+          <div class="oa-sublabel">精準面積（EPSG:3826）</div>
+          <div class="oa-area-val" data-dojo-attach-point="measureAreaText">0.0000 公頃</div>
+        </div>
+        <div class="oa-right-meta" data-dojo-attach-point="editTargetMeta"></div>
+      </div>
+
+      <div class="oa-sublabel" style="margin-top:8px;">重疊 0513 申報地籍預覽</div>
+      <div class="oa-parcel-list" data-dojo-attach-point="parcelPreviewBox">
+        <div class="oa-muted">查詢重疊地籍中...</div>
+      </div>
+    </div>
+
+    <!-- 表單 -->
+    <div class="oa-section" data-dojo-attach-point="formSection">
+      <div class="oa-label">3. 快速填寫原因與備註</div>
+      <div class="oa-field-row">
+        <label class="oa-field-title" data-dojo-attach-point="reasonTitle">不合格或須扣除面積原因樣態</label>
+        <div class="oa-chip-grid" data-dojo-attach-point="reasonChipsBox"></div>
+        <input type="text" class="oa-input" data-dojo-attach-point="inputReason" placeholder="點上方快選標籤，或直接補充輸入" />
+      </div>
+
+      <div class="oa-field-row">
+        <label class="oa-field-title" data-dojo-attach-point="noteTitle">審核備註（選填，免寫面積與姓名日期）</label>
+        <textarea class="oa-textarea" rows="2" data-dojo-attach-point="inputNote" placeholder="例外說明（如：地籍線偏移、實地現勘備註）"></textarea>
+      </div>
+
+      <div class="oa-meta-strip" data-dojo-attach-point="autoMetaStrip">
+        自動記錄：<span data-dojo-attach-point="autoUserText">-</span> ／ 結果預設：<span data-dojo-attach-point="autoResultText">不合格</span>
+      </div>
+
+      <div class="oa-btn-row" style="margin-top:8px;">
+        <button type="button" class="oa-btn oa-btn-save" data-dojo-attach-point="btnSaveFeature" data-dojo-attach-event="onclick:_onSaveFeature" disabled>儲存至圖層</button>
+        <button type="button" class="oa-btn oa-btn-danger" data-dojo-attach-point="btnDeleteFeature" data-dojo-attach-event="onclick:_onDeleteFeature" style="display:none;">刪除此圖框</button>
+      </div>
+      <div class="oa-status" data-dojo-attach-point="drawStatusText"></div>
+    </div>
+  </div>
+
+  <!-- 分頁 2：對地籍結算下載 -->
+  <div class="oa-pane" data-dojo-attach-point="paneExport" style="display:none;">
+    <div class="oa-section">
+      <div class="oa-label">資料來源（不會修改原始線上資料）</div>
+      <select class="oa-select" data-dojo-attach-point="selectDataSource">
+        <option value="test">測試專用圖層（_測試）</option>
+        <option value="prod">線上現有正式繪製層（唯讀試算報表）</option>
+      </select>
+    </div>
+
+    <div class="oa-section">
+      <div class="oa-label">結算範圍與誤差門檻</div>
+      <div class="oa-field-row">
+        <label class="oa-field-title">空間範圍</label>
+        <select class="oa-select" data-dojo-attach-point="selectScope">
+          <option value="extent">目前地圖畫面範圍（最快，推薦測試）</option>
+          <option value="all">全部資料（全台分頁抓取）</option>
+        </select>
+      </div>
+      <div class="oa-field-row oa-inline-row">
+        <label class="oa-field-title" style="margin:0;">忽略鄰地壓邊誤差（m² 以下）</label>
+        <input type="number" class="oa-input oa-input-sm" value="1.0" min="0" step="0.5" data-dojo-attach-point="inputSliverM2" />
+      </div>
+      <div class="oa-hint">
+        自動以 EPSG:3826 計算面積、合併同地號重疊橘框（不重複扣），並自動帶出 0513 地籍地址與申報面積。
+      </div>
+    </div>
+
+    <div class="oa-btn-row">
+      <button type="button" class="oa-btn oa-btn-primary" data-dojo-attach-point="btnRunSettle" data-dojo-attach-event="onclick:_onRunSettlement">開始空間結算</button>
+    </div>
+
+    <div class="oa-status" data-dojo-attach-point="settleStatusText"></div>
+
+    <div class="oa-card" data-dojo-attach-point="settleResultCard" style="display:none;">
+      <div class="oa-sublabel">結算摘要</div>
+      <div class="oa-summary-grid" data-dojo-attach-point="settleSummaryBox"></div>
+      <div class="oa-btn-row" style="margin-top:10px;">
+        <button type="button" class="oa-btn oa-btn-save" data-dojo-attach-event="onclick:_onDownloadSummaryCsv">下載地籍結算總表 (.csv)</button>
+        <button type="button" class="oa-btn" data-dojo-attach-event="onclick:_onDownloadDetailCsv">下載繪製明細表 (.csv)</button>
+      </div>
+    </div>
+  </div>
+</div>

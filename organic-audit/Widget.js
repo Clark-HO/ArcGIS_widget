@@ -68,11 +68,14 @@ define([
       this.own(on(this._drawToolbar, "draw-complete", lang.hitch(this, this._onDrawComplete)));
 
       this._editToolbar = new Edit(this.map);
-      this.own(on(this._editToolbar, "graphic-move-stop, vertex-move-stop, vertex-delete, vertex-add", lang.hitch(this, function () {
+      var onEditChanged = lang.hitch(this, function () {
         if (this._sketchLayer.graphics.length > 0) {
           this._processGeometry(this._sketchLayer.graphics[0].geometry);
         }
-      })));
+      });
+      ["graphic-move-stop", "vertex-move-stop", "vertex-delete", "vertex-add"].forEach(lang.hitch(this, function (evName) {
+        this.own(on(this._editToolbar, evName, onEditChanged));
+      }));
 
       this._renderReasonChips();
       this._updateUserStrip();
