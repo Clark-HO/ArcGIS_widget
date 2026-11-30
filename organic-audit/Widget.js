@@ -19,7 +19,8 @@ define([
   "esri/SpatialReference",
   "esri/geometry/geometryEngine",
   "esri/geometry/webMercatorUtils",
-  "esri/request"
+  "esri/request",
+  "esri/IdentityManager"
 ], function (
   declare,
   lang,
@@ -41,7 +42,8 @@ define([
   SpatialReference,
   geometryEngine,
   webMercatorUtils,
-  esriRequest
+  esriRequest,
+  esriId
 ) {
   return declare([BaseWidget], {
     baseClass: "oa-widget",
@@ -65,6 +67,8 @@ define([
     _previewParcelItems: null,
     _previewPromise: null,
     _previewFailed: false,
+    _signedInCredential: null,
+    _resolvedUsername: null,
 
     postCreate: function () {
       this.inherited(arguments);
@@ -89,7 +93,23 @@ define([
       this._initThresholdInputs();
       this._renderReasonChips();
       this._updateUserStrip();
+      this._initUserIdentity();
       this._prefetchAllLayerMeta();
+    },
+
+    onSignIn: function (credential) {
+      this._signedInCredential = credential || null;
+      if (credential && credential.userId) {
+        this._setResolvedUsername(credential.userId);
+      } else {
+        this._updateUserStrip();
+      }
+    },
+
+    onSignOut: function () {
+      this._signedInCredential = null;
+      this._resolvedUsername = null;
+      this._updateUserStrip();
     },
 
     onClose: function () {
@@ -251,10 +271,120 @@ define([
       }
     },
 
-    _getUsername: function () {
+    _setResolvedUsername: function (name) {
+      var trimmed = (typeof name === "string") ? name.replace(/^\s+|\s+$/g, "") : "";
+      if (trimmed && trimmed !== "unknown" && trimmed !== "portal_user") {
+        if (this._resolvedUsername !== trimmed) {
+          this._resolvedUsername = trimmed;
+          this._updateUserStrip();
+        }
+      }
+    },
+
+    _scanEsriIdCredentials: function () {
       try {
-        if (this.appConfig && this.appConfig.portalSelf && this.appConfig.portalSelf.user) {
-          return this.appConfig.portalSelf.user.username || "unknown";
+        if (!esriId || !esriId.credentials || !esriId.credentials.length) {
+          return "";
+        }
+        var portalUrl = (this.appConfig && this.appConfig.portalUrl) ? this.appConfig.portalUrl : "";
+        var i, c;
+        for (i = 0; i < esriId.credentials.length; i++) {
+          c = esriId.credentials[i];
+          if (c && c.userId && portalUrl && c.server && c.server.indexOf(portalUrl) === 0) {
+            return c.userId;
+          }
+        }
+        for (i = 0; i < esriId.credentials.length; i++) {
+          c = esriId.credentials[i];
+          if (c && c.userId) {
+            return c.userId;
+          }
+        }
+      } catch (e) {}
+      return "";
+    },
+
+    _initUserIdentity: function () {
+      try {
+        if (esriId && typeof esriId.on === "function") {
+          this.own(esriId.on("credential-create", lang.hitch(this, function (ev) {
+            if (ev && ev.credential && ev.credential.userId) {
+              this._setResolvedUsername(ev.credential.userId);
+            }
+          })));
+        }
+      } catch (e) {}
+
+      var portalUrl = (this.appConfig && this.appConfig.portalUrl) ? this.appConfig.portalUrl.replace(/\/+$/, "") : "";
+      try {
+        if (esriId && typeof esriId.checkSignInStatus === "function" && portalUrl) {
+          var sharingUrl = portalUrl + "/sharing/rest";
+          var statusRes = esriId.checkSignInStatus(sharingUrl);
+          var p = (statusRes && statusRes.promise) ? statusRes.promise : statusRes;
+          if (p && typeof p.then === "function") {
+            p.then(lang.hitch(this, function (cred) {
+              if (cred && cred.userId) {
+                this._setResolvedUsername(cred.userId);
+              }
+            }), function () {});
+          }
+        }
+      } catch (e2) {}
+
+      try {
+        if (typeof require === "function") {
+          require(["jimu/ConfigManager", "jimu/tokenUtils", "jimu/portalUtils"], lang.hitch(this, function (ConfigManager, tokenUtils, portalUtils) {
+            try {
+              var cm = ConfigManager && ConfigManager.getInstance ? ConfigManager.getInstance() : null;
+              if (cm && cm.portalSelf && cm.portalSelf.user && cm.portalSelf.user.username) {
+                this._setResolvedUsername(cm.portalSelf.user.username);
+              }
+            } catch (eCm) {}
+            try {
+              if (tokenUtils && portalUrl && typeof tokenUtils.getPortalCredential === "function") {
+                var pc = tokenUtils.getPortalCredential(portalUrl);
+                if (pc && pc.userId) {
+                  this._setResolvedUsername(pc.userId);
+                }
+              }
+            } catch (eTu) {}
+            try {
+              if (portalUtils && portalUrl && typeof portalUtils.getPortal === "function") {
+                var portal = portalUtils.getPortal(portalUrl);
+                if (portal && portal.user && portal.user.username) {
+                  this._setResolvedUsername(portal.user.username);
+                } else if (portal && typeof portal.getUser === "function") {
+                  var credNow = this._signedInCredential || (tokenUtils && tokenUtils.getPortalCredential ? tokenUtils.getPortalCredential(portalUrl) : null);
+                  if (credNow && credNow.token) {
+                    portal.getUser().then(lang.hitch(this, function (u) {
+                      if (u && u.username) {
+                        this._setResolvedUsername(u.username);
+                      }
+                    }), function () {});
+                  }
+                }
+              }
+            } catch (ePu) {}
+          }));
+        }
+      } catch (eReq) {}
+    },
+
+    _getUsername: function () {
+      if (this._resolvedUsername) {
+        return this._resolvedUsername;
+      }
+      if (this._signedInCredential && this._signedInCredential.userId) {
+        return this._signedInCredential.userId;
+      }
+      var fromId = this._scanEsriIdCredentials();
+      if (fromId) {
+        this._resolvedUsername = fromId;
+        return fromId;
+      }
+      try {
+        if (this.appConfig && this.appConfig.portalSelf && this.appConfig.portalSelf.user && this.appConfig.portalSelf.user.username) {
+          return this.appConfig.portalSelf.user.username;
         }
       } catch (e) {}
       return "portal_user";
