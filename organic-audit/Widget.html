@@ -41,10 +41,14 @@
         <div class="oa-right-meta" data-dojo-attach-point="editTargetMeta"></div>
       </div>
 
-      <div class="oa-sublabel" style="margin-top:8px;">重疊 0513 申報地籍預覽</div>
+      <div class="oa-sublabel" style="margin-top:8px;">重疊 0513 申報地籍預覽（可取消勾選壓邊鄰地）</div>
       <div class="oa-parcel-list" data-dojo-attach-point="parcelPreviewBox">
         <div class="oa-muted">查詢重疊地籍中...</div>
       </div>
+      <label class="oa-clip-option" data-dojo-attach-point="autoClipRow" style="display:none;">
+        <input type="checkbox" data-dojo-attach-point="chkAutoClipProtrusion" checked />
+        <span>儲存時自動切除未勾選之壓邊鄰地（保留地籍外原輪廓）</span>
+      </label>
     </div>
 
     <!-- 表單 -->
@@ -93,11 +97,27 @@
         </select>
       </div>
       <div class="oa-field-row oa-inline-row">
-        <label class="oa-field-title" style="margin:0;">忽略鄰地壓邊誤差（m² 以下）</label>
-        <input type="number" class="oa-input oa-input-sm" value="1.0" min="0" step="0.5" data-dojo-attach-point="inputSliverM2" />
+        <label class="oa-field-title" style="margin:0;">絕對壓邊門檻（m² 以下必略過）</label>
+        <input type="number" class="oa-input oa-input-sm" value="1.0" min="0" step="0.5" data-dojo-attach-point="inputSliverM2" data-dojo-attach-event="onchange:_onThresholdChanged" />
+      </div>
+      <div class="oa-field-row oa-inline-row">
+        <label class="oa-field-title" style="margin:0;">壓邊溢出上限（m² 以下且占比）</label>
+        <div class="oa-inline-pair">
+          <input type="number" class="oa-input oa-input-xs" value="25" min="0" step="1" data-dojo-attach-point="inputProtrudeM2" data-dojo-attach-event="onchange:_onThresholdChanged" />
+          <span>m² 且 &lt;</span>
+          <input type="number" class="oa-input oa-input-xs" value="5" min="0" max="100" step="0.5" data-dojo-attach-point="inputProtrudePct" data-dojo-attach-event="onchange:_onThresholdChanged" />
+          <span>%</span>
+        </div>
+      </div>
+      <div class="oa-field-row">
+        <label class="oa-field-title">多地籍歸屬模式</label>
+        <select class="oa-select" data-dojo-attach-point="selectAttributionMode">
+          <option value="threshold">依壓邊門檻過濾（可保留真實跨地號）</option>
+          <option value="dominant">每筆圖框僅歸屬重疊面積最大之單一地籍</option>
+        </select>
       </div>
       <div class="oa-hint">
-        自動以 EPSG:3826 計算面積、合併同地號重疊橘框（不重複扣），並自動帶出 0513 地籍地址與申報面積。
+        自動以 EPSG:3826 計算面積、合併同地號重疊橘框（不重複扣），並帶出 0513 全部申報欄位與結算結果。
       </div>
     </div>
 

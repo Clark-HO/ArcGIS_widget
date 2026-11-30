@@ -5,6 +5,9 @@
   "orangeProdUrl": "https://gisportal.moa.gov.tw/geoserver/rest/services/Hosted/有機農業抽查繪製/FeatureServer/0",
   "greenProdUrl": "https://gisportal.moa.gov.tw/geoserver/rest/services/Hosted/有機農業抽查_合格_繪製圖層/FeatureServer/4",
   "sliverThresholdM2": 1.0,
+  "protrudeMaxM2": 25.0,
+  "protrudeMaxPct": 5.0,
+  "attributionMode": "threshold",
   "orangeReasons": [
     "道路",
     "建物",

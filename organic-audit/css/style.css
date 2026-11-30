@@ -204,7 +204,7 @@
 }
 
 .oa-parcel-item {
-  padding: 4px 0;
+  padding: 5px 0;
   border-bottom: 1px dashed #e2e8f0;
   font-size: 12px;
   line-height: 1.4;
@@ -214,9 +214,61 @@
   border-bottom: none;
 }
 
+.oa-parcel-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.oa-parcel-check-row input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.oa-parcel-body {
+  flex: 1;
+  min-width: 0;
+}
+
 .oa-parcel-sliver {
-  color: #94a3b8;
-  font-size: 11px;
+  color: #64748b;
+}
+
+.oa-badge-sliver {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  border-radius: 3px;
+}
+
+.oa-clip-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #1e293b;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.oa-inline-pair {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #475569;
+  flex-shrink: 0;
+}
+
+.oa-input-xs {
+  width: 54px;
+  text-align: right;
 }
 
 .oa-field-row {

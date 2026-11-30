@@ -57,10 +57,18 @@ define([
     _layerMetaCache: null,
     _lastSettleSummary: null,
     _lastSettleDetails: null,
+    _isDrawingActive: false,
+    _isPickingActive: false,
+    _isEditingActive: false,
+    _popupRestoreTimer: null,
+    _previewQuerySeq: 0,
+    _previewParcelItems: null,
+    _previewPromise: null,
 
     postCreate: function () {
       this.inherited(arguments);
       this._layerMetaCache = {};
+      this._previewParcelItems = [];
       this._sketchLayer = new GraphicsLayer({ id: "oa_sketch_layer_" + this.id });
       this.map.addLayer(this._sketchLayer);
 
@@ -77,6 +85,7 @@ define([
         this.own(on(this._editToolbar, evName, onEditChanged));
       }));
 
+      this._initThresholdInputs();
       this._renderReasonChips();
       this._updateUserStrip();
       this._prefetchAllLayerMeta();
@@ -84,17 +93,51 @@ define([
 
     onClose: function () {
       this._deactivateToolbars();
+      this._setWebMapPopupEnabled(true);
     },
 
     destroy: function () {
       this._deactivateToolbars();
+      this._setWebMapPopupEnabled(true);
       if (this._sketchLayer && this.map) {
         this.map.removeLayer(this._sketchLayer);
       }
       this.inherited(arguments);
     },
 
+    _clearPopupRestoreTimer: function () {
+      if (this._popupRestoreTimer !== null) {
+        clearTimeout(this._popupRestoreTimer);
+        this._popupRestoreTimer = null;
+      }
+    },
+
+    _setWebMapPopupEnabled: function (enabled) {
+      this._clearPopupRestoreTimer();
+      try {
+        if (this.map && typeof this.map.setInfoWindowOnClick === "function") {
+          this.map.setInfoWindowOnClick(Boolean(enabled));
+        }
+        if (!enabled && this.map && this.map.infoWindow && typeof this.map.infoWindow.hide === "function") {
+          this.map.infoWindow.hide();
+        }
+      } catch (e) {}
+    },
+
+    _schedulePopupRestore: function (delayMs) {
+      this._clearPopupRestoreTimer();
+      this._popupRestoreTimer = setTimeout(lang.hitch(this, function () {
+        this._popupRestoreTimer = null;
+        if (!this._isDrawingActive && !this._isPickingActive && !this._isEditingActive) {
+          this._setWebMapPopupEnabled(true);
+        }
+      }), delayMs || 350);
+    },
+
     _deactivateToolbars: function () {
+      this._isDrawingActive = false;
+      this._isPickingActive = false;
+      this._isEditingActive = false;
       if (this._drawToolbar) {
         this._drawToolbar.deactivate();
       }
@@ -104,6 +147,51 @@ define([
       if (this._mapClickHandle) {
         this._mapClickHandle.remove();
         this._mapClickHandle = null;
+      }
+    },
+
+    _initThresholdInputs: function () {
+      if (this.inputSliverM2 && this.config.sliverThresholdM2 !== undefined) {
+        this.inputSliverM2.value = String(this.config.sliverThresholdM2);
+      }
+      if (this.inputProtrudeM2 && this.config.protrudeMaxM2 !== undefined) {
+        this.inputProtrudeM2.value = String(this.config.protrudeMaxM2);
+      }
+      if (this.inputProtrudePct && this.config.protrudeMaxPct !== undefined) {
+        this.inputProtrudePct.value = String(this.config.protrudeMaxPct);
+      }
+      if (this.selectAttributionMode && this.config.attributionMode) {
+        this.selectAttributionMode.value = this.config.attributionMode;
+      }
+    },
+
+    _getThresholdSettings: function () {
+      var minSliverM2 = this.inputSliverM2 ? parseFloat(this.inputSliverM2.value) : parseFloat(this.config.sliverThresholdM2);
+      var maxProtrudeM2 = this.inputProtrudeM2 ? parseFloat(this.inputProtrudeM2.value) : parseFloat(this.config.protrudeMaxM2);
+      var maxProtrudePct = this.inputProtrudePct ? parseFloat(this.inputProtrudePct.value) : parseFloat(this.config.protrudeMaxPct);
+      if (isNaN(minSliverM2) || minSliverM2 < 0) minSliverM2 = 1.0;
+      if (isNaN(maxProtrudeM2) || maxProtrudeM2 < 0) maxProtrudeM2 = 25.0;
+      if (isNaN(maxProtrudePct) || maxProtrudePct < 0) maxProtrudePct = 5.0;
+      return {
+        minSliverM2: minSliverM2,
+        maxProtrudeM2: maxProtrudeM2,
+        maxProtrudePct: maxProtrudePct
+      };
+    },
+
+    _isProtrusionSliver: function (interM2, pctOfDraw, thresholds) {
+      if (interM2 < thresholds.minSliverM2) {
+        return true;
+      }
+      if (thresholds.maxProtrudeM2 > 0 && thresholds.maxProtrudePct > 0) {
+        return interM2 < thresholds.maxProtrudeM2 && pctOfDraw < thresholds.maxProtrudePct;
+      }
+      return false;
+    },
+
+    _onThresholdChanged: function () {
+      if (this._currentMapGeom && this._current3826Poly) {
+        this._queryParcelPreview(this._currentMapGeom, this._current3826Poly);
       }
     },
 
@@ -249,6 +337,7 @@ define([
 
     _onSwitchTabExport: function () {
       this._deactivateToolbars();
+      this._setWebMapPopupEnabled(true);
       this.tabDrawBtn.className = "oa-tab";
       this.tabExportBtn.className = "oa-tab is-active";
       this.paneDraw.style.display = "none";
@@ -320,16 +409,20 @@ define([
     // ====== 繪製與選取圖框 ======
     _onStartDraw: function () {
       this._deactivateToolbars();
+      this._isDrawingActive = true;
+      this._setWebMapPopupEnabled(false);
       this._editingOid = null;
       this.btnDeleteFeature.style.display = "none";
       this.editTargetMeta.textContent = "模式：新增";
       this._setDrawStatus("", false);
-      this.drawHintText.textContent = "請在地圖上左鍵逐點勾勒範圍，雙擊完成（Esc 取消）。";
+      this.drawHintText.textContent = "請在地圖上左鍵逐點勾勒範圍，雙擊完成（Esc 取消目前草稿，點「清除」退出繪製）。";
       this._drawToolbar.activate(Draw.POLYGON);
     },
 
     _onPickFeature: function () {
       this._deactivateToolbars();
+      this._isPickingActive = true;
+      this._setWebMapPopupEnabled(false);
       this._setDrawStatus("", false);
       this.drawHintText.textContent = "請點選地圖上已畫好的橘框或綠框進行修改／刪除。";
       this._mapClickHandle = this.map.on("click", lang.hitch(this, this._handlePickClick));
@@ -360,6 +453,9 @@ define([
         queryLayer(this.config.orangeTestUrl, "orange"),
         queryLayer(this.config.greenTestUrl, "green")
       ]).then(lang.hitch(this, function (results) {
+        if (!this._isPickingActive) {
+          return;
+        }
         var picked = null;
         for (var i = 0; i < results.length; i++) {
           if (results[i].features.length > 0) {
@@ -368,7 +464,7 @@ define([
           }
         }
         if (!picked) {
-          this._setDrawStatus("此處未找到測試圖框，請再點準確一點或先切換畫新範圍。", true);
+          this._setDrawStatus("此處未找到測試圖框，請再點準確一點或點「清除」退出選取。", true);
           return;
         }
         this._deactivateToolbars();
@@ -382,12 +478,12 @@ define([
         this.btnModeOrange.className = "oa-mode-btn oa-mode-orange is-selected";
         this.btnModeGreen.className = "oa-mode-btn oa-mode-green";
         this.reasonTitle.textContent = "不合格或須扣除面積原因樣態";
-        this.noteTitle.textContent = "審核備註（選填）";
+        this.noteTitle.textContent = "審核備註（選填，免寫面積與姓名日期）";
       } else {
         this.btnModeOrange.className = "oa-mode-btn oa-mode-orange";
         this.btnModeGreen.className = "oa-mode-btn oa-mode-green is-selected";
         this.reasonTitle.textContent = "調整／合格樣態（將併入審查意見）";
-        this.noteTitle.textContent = "審查意見補充（選填）";
+        this.noteTitle.textContent = "審查意見補充（選填，免寫面積與姓名日期）";
       }
 
       var attrs = feat.attributes || {};
@@ -407,14 +503,22 @@ define([
       this._updateUserStrip();
       this._processGeometry(feat.geometry);
       if (this._sketchLayer.graphics.length > 0) {
+        this._isEditingActive = true;
+        this._setWebMapPopupEnabled(false);
         this._editToolbar.activate(Edit.EDIT_VERTICES | Edit.MOVE, this._sketchLayer.graphics[0]);
       }
-      this.drawHintText.textContent = "已載入 OID " + this._editingOid + "，可直接拖曳頂點或修改屬性後儲存。";
+      this.drawHintText.textContent = "已載入 OID " + this._editingOid + "，可直接拖曳頂點或修改屬性後儲存（編輯期間已暫停地圖 Pop-up）。";
       this._setDrawStatus("", false);
     },
 
     _onDrawComplete: function (evt) {
+      this._isDrawingActive = false;
       this._drawToolbar.deactivate();
+      this._schedulePopupRestore(350);
+      if (!evt || !evt.geometry || !evt.geometry.rings || !evt.geometry.rings.length) {
+        this.drawHintText.textContent = "未取得有效多邊形，請重新繪製。";
+        return;
+      }
       this.drawHintText.textContent = "已完成繪製，請確認重疊地籍與原因後按「儲存至圖層」。";
       this._processGeometry(evt.geometry);
     },
@@ -448,6 +552,11 @@ define([
     },
 
     _queryParcelPreview: function (mapGeom, poly3826) {
+      var seq = ++this._previewQuerySeq;
+      this._previewParcelItems = [];
+      if (this.autoClipRow) {
+        this.autoClipRow.style.display = "none";
+      }
       this.parcelPreviewBox.innerHTML = '<div class="oa-muted">正在查詢重疊的 0513 申報地籍...</div>';
       var qt = new QueryTask(this.config.parcelLayerUrl);
       var q = new Query();
@@ -457,69 +566,121 @@ define([
       q.outSpatialReference = new SpatialReference(3826);
       q.outFields = ["objectid", "地籍地址", "分管序號", "農產品經營者類別", "面積"];
 
-      qt.execute(q).then(lang.hitch(this, function (fs) {
+      var drawM2 = this._planarAreaM2(poly3826);
+      var thresholds = this._getThresholdSettings();
+
+      this._previewPromise = qt.execute(q).then(lang.hitch(this, function (fs) {
+        if (seq !== this._previewQuerySeq) {
+          return;
+        }
         var feats = fs.features || [];
         if (feats.length === 0) {
           this.parcelPreviewBox.innerHTML = '<div class="oa-muted">未與 0513 申報地籍重疊（仍可儲存，但結算時將列為無對位地籍）。</div>';
           return;
         }
-        var sliverM2 = parseFloat(this.config.sliverThresholdM2 || 1.0);
         var byAddr = {};
         feats.forEach(lang.hitch(this, function (f) {
           var a = f.attributes || {};
           var addr = a["地籍地址"] || "(無地籍地址)";
           if (!byAddr[addr]) {
-            byAddr[addr] = { addr: addr, rows: [], interM2: 0 };
+            byAddr[addr] = { addr: addr, rows: [], geoms3826: [], unionGeom: null, interM2: 0, pct: 0, isSliver: false, checked: true };
           }
           byAddr[addr].rows.push(a);
-          if (byAddr[addr].interM2 === 0 && f.geometry) {
-            var p3826 = this._to3826Polygon(f.geometry);
-            var inter = geometryEngine.intersect(poly3826, p3826);
-            byAddr[addr].interM2 = this._planarAreaM2(inter);
+          if (f.geometry && f.geometry.rings) {
+            var p3826 = this._to3826Polygon(f.geometry, 3826);
+            if (p3826) {
+              byAddr[addr].geoms3826.push(p3826);
+            }
           }
         }));
 
-        var items = Object.keys(byAddr).map(function (k) { return byAddr[k]; });
+        var items = [];
+        Object.keys(byAddr).forEach(lang.hitch(this, function (addr) {
+          var it = byAddr[addr];
+          it.unionGeom = it.geoms3826.length === 1
+            ? it.geoms3826[0]
+            : (it.geoms3826.length > 1 ? geometryEngine.union(it.geoms3826) : null);
+          if (it.unionGeom && poly3826) {
+            var inter = geometryEngine.intersect(poly3826, it.unionGeom);
+            it.interM2 = this._planarAreaM2(inter);
+          }
+          if (it.interM2 > 1e-6) {
+            it.pct = drawM2 > 0 ? (it.interM2 / drawM2) * 100.0 : 0;
+            it.isSliver = this._isProtrusionSliver(it.interM2, it.pct, thresholds);
+            it.checked = !it.isSliver;
+            items.push(it);
+          }
+        }));
+
+        if (items.length === 0) {
+          this.parcelPreviewBox.innerHTML = '<div class="oa-muted">僅接觸地籍邊線、無實質重疊面積（仍可儲存，但結算時將列為無對位地籍）。</div>';
+          return;
+        }
+
         items.sort(function (a, b) { return b.interM2 - a.interM2; });
+        this._previewParcelItems = items;
 
         var html = "";
-        items.forEach(lang.hitch(this, function (it) {
+        items.forEach(lang.hitch(this, function (it, idx) {
           var interHa = it.interM2 / 10000.0;
-          var isSliver = it.interM2 < sliverM2;
           var declAreas = it.rows.map(function (r) {
             var fg = r["分管序號"] ? "分管" + r["分管序號"] + " " : "";
-            var ar = r["面積"] !== null && r["面積"] !== undefined ? Number(r["面積"]).toFixed(4) + "ha" : "無面積";
+            var ar = (r["面積"] !== null && r["面積"] !== undefined) ? Number(r["面積"]).toFixed(4) + "ha" : "無面積";
             return fg + ar;
           });
-
-          if (isSliver) {
-            html += '<div class="oa-parcel-item oa-parcel-sliver">'
-              + this._esc(it.addr) + ' — 重疊僅 ' + it.interM2.toFixed(2) + ' m²（壓邊 &lt;' + sliverM2 + ' m²，結算自動略過）</div>';
-          } else {
-            var estHtml = "";
-            if (this._mode === "orange" && it.rows.length === 1 && it.rows[0]["面積"] != null) {
-              var rem = Math.max(0, Number(it.rows[0]["面積"]) - interHa);
-              estHtml = ' ｜ 扣除後約 <b>' + rem.toFixed(4) + ' ha</b>';
-            }
-            html += '<div class="oa-parcel-item">'
-              + '<b>' + this._esc(it.addr) + '</b>（申報：' + this._esc(declAreas.join(" / ")) + '）<br/>'
-              + '重疊：<b>' + interHa.toFixed(4) + ' ha</b>（' + it.interM2.toFixed(1) + ' m²）' + estHtml
-              + '</div>';
+          var estHtml = "";
+          if (!it.isSliver && this._mode === "orange" && it.rows.length === 1 && it.rows[0]["面積"] != null) {
+            var rem = Math.max(0, Number(it.rows[0]["面積"]) - interHa);
+            estHtml = ' ｜ 扣除後約 <b>' + rem.toFixed(4) + ' ha</b>';
           }
+          var sliverBadge = it.isSliver ? '<span class="oa-badge-sliver">疑似壓邊（預設不計）</span>' : '';
+
+          html += '<div class="oa-parcel-item' + (it.isSliver ? ' oa-parcel-sliver' : '') + '">'
+            + '<label class="oa-parcel-check-row">'
+            + '<input type="checkbox" class="oa-parcel-chk" data-idx="' + idx + '"' + (it.checked ? ' checked' : '') + ' />'
+            + '<span class="oa-parcel-body">'
+            + '<b>' + this._esc(it.addr) + '</b>' + sliverBadge + '（申報：' + this._esc(declAreas.join(" / ")) + '）<br/>'
+            + '重疊：<b>' + interHa.toFixed(4) + ' ha</b>（' + it.interM2.toFixed(1) + ' m²，占本圖框 ' + it.pct.toFixed(1) + '%）' + estHtml
+            + '</span>'
+            + '</label>'
+            + '</div>';
         }));
         this.parcelPreviewBox.innerHTML = html;
+
+        var chks = this.parcelPreviewBox.querySelectorAll(".oa-parcel-chk");
+        for (var c = 0; c < chks.length; c++) {
+          chks[c].onchange = lang.hitch(this, function (ev) {
+            var i = parseInt(ev.target.getAttribute("data-idx"), 10);
+            if (!isNaN(i) && this._previewParcelItems[i]) {
+              this._previewParcelItems[i].checked = Boolean(ev.target.checked);
+            }
+          });
+        }
+        if (this.autoClipRow) {
+          this.autoClipRow.style.display = "flex";
+        }
       }), lang.hitch(this, function (err) {
+        if (seq !== this._previewQuerySeq) {
+          return;
+        }
         this.parcelPreviewBox.innerHTML = '<div class="oa-muted">查詢 0513 失敗：' + this._esc(err.message || err) + '</div>';
       }));
     },
 
     _onResetDraft: function () {
       this._deactivateToolbars();
+      this._setWebMapPopupEnabled(true);
+      this._previewQuerySeq++;
+      this._previewParcelItems = [];
+      this._previewPromise = null;
       this._sketchLayer.clear();
       this._currentMapGeom = null;
       this._current3826Poly = null;
       this._editingOid = null;
       this.measureCard.style.display = "none";
+      if (this.autoClipRow) {
+        this.autoClipRow.style.display = "none";
+      }
       this.btnSaveFeature.disabled = true;
       this.btnDeleteFeature.style.display = "none";
       this.editTargetMeta.textContent = "";
@@ -571,36 +732,83 @@ define([
       return attrs;
     },
 
+    _getClippedSavePolygon: function () {
+      var poly = this._current3826Poly;
+      if (!poly || !this.chkAutoClipProtrusion || !this.chkAutoClipProtrusion.checked) {
+        return { ok: true, poly: poly, clipped: false };
+      }
+      var items = this._previewParcelItems || [];
+      var cutGeoms = [];
+      items.forEach(function (it) {
+        if (!it.checked && it.unionGeom) {
+          cutGeoms.push(it.unionGeom);
+        }
+      });
+      if (cutGeoms.length === 0) {
+        return { ok: true, poly: poly, clipped: false };
+      }
+      var cutUnion = cutGeoms.length === 1 ? cutGeoms[0] : geometryEngine.union(cutGeoms);
+      if (!cutUnion) {
+        return { ok: true, poly: poly, clipped: false };
+      }
+      var diffGeom = geometryEngine.difference(poly, cutUnion);
+      if (!diffGeom || !diffGeom.rings || !diffGeom.rings.length || this._planarAreaM2(diffGeom) < 0.01) {
+        return {
+          ok: false,
+          message: "切除未勾選之壓邊鄰地後已無剩餘有效範圍（面積過小或為空），請勾選至少一筆地籍或取消「儲存時自動切除」後再儲存。"
+        };
+      }
+      return { ok: true, poly: diffGeom, clipped: true };
+    },
+
     _onSaveFeature: function () {
       if (!this._current3826Poly) {
         return;
       }
       var targetUrl = this._mode === "orange" ? this.config.orangeTestUrl : this.config.greenTestUrl;
       this.btnSaveFeature.disabled = true;
-      this._setDrawStatus("正在儲存至測試圖層...", false);
+      this._setDrawStatus("正在檢查壓邊切除與儲存至測試圖層...", false);
 
-      this._fetchLayerMeta(targetUrl).then(lang.hitch(this, function (meta) {
-        var attrs = this._buildAttributesForSave(meta);
-        var featPayload = {
-          geometry: {
-            rings: this._current3826Poly.rings,
-            spatialReference: { wkid: 3826 }
-          },
-          attributes: attrs
-        };
-        var content = { f: "json" };
-        if (this._editingOid !== null) {
-          content.updates = JSON.stringify([featPayload]);
-        } else {
-          content.adds = JSON.stringify([featPayload]);
+      var readyDfd = new Deferred();
+      if (this._previewPromise) {
+        this._previewPromise.then(function () { readyDfd.resolve(); }, function () { readyDfd.resolve(); });
+      } else {
+        readyDfd.resolve();
+      }
+
+      readyDfd.then(lang.hitch(this, function () {
+        var clipRes = this._getClippedSavePolygon();
+        if (!clipRes.ok) {
+          var abortedDfd = new Deferred();
+          abortedDfd.reject(new Error(clipRes.message));
+          return abortedDfd;
         }
+        return this._fetchLayerMeta(targetUrl).then(lang.hitch(this, function (meta) {
+          var attrs = this._buildAttributesForSave(meta);
+          var featPayload = {
+            geometry: {
+              rings: clipRes.poly.rings,
+              spatialReference: { wkid: 3826 }
+            },
+            attributes: attrs
+          };
+          var content = { f: "json" };
+          if (this._editingOid !== null) {
+            content.updates = JSON.stringify([featPayload]);
+          } else {
+            content.adds = JSON.stringify([featPayload]);
+          }
 
-        return esriRequest({
-          url: targetUrl + "/applyEdits",
-          content: content,
-          handleAs: "json"
-        }, { usePost: true });
-      })).then(lang.hitch(this, function (res) {
+          return esriRequest({
+            url: targetUrl + "/applyEdits",
+            content: content,
+            handleAs: "json"
+          }, { usePost: true }).then(function (res) {
+            return { res: res, clipped: clipRes.clipped };
+          });
+        }));
+      })).then(lang.hitch(this, function (pack) {
+        var res = pack.res;
         var arr = this._editingOid !== null ? (res.updateResults || []) : (res.addResults || []);
         if (!arr.length || !arr[0].success) {
           var errMsg = (arr[0] && arr[0].error && arr[0].error.description) || JSON.stringify(res);
@@ -611,9 +819,10 @@ define([
         var savedOid = arr[0].objectId;
         this._refreshMapLayerByUrl(targetUrl);
         this._onResetDraft();
-        this._setDrawStatus("已儲存成功（OID: " + savedOid + "）！可繼續畫下一筆。", false);
+        var clipNote = pack.clipped ? "（已自動切除未勾選之壓邊鄰地）" : "";
+        this._setDrawStatus("已儲存成功（OID: " + savedOid + "）" + clipNote + "！可繼續畫下一筆。", false);
       }), lang.hitch(this, function (err) {
-        this._setDrawStatus("儲存發生錯誤：" + (err.message || err), true);
+        this._setDrawStatus("儲存失敗：" + (err.message || err), true);
         this.btnSaveFeature.disabled = false;
       }));
     },
@@ -665,6 +874,25 @@ define([
     },
 
     // ====== 分頁 2：空間結算與下載 CSV ======
+    _formatUtcDate: function (val) {
+      if (val === null || val === undefined || val === "") {
+        return "";
+      }
+      if (typeof val === "number" && !isNaN(val)) {
+        var d = new Date(val);
+        if (isNaN(d.getTime())) {
+          return "";
+        }
+        var yyyy = d.getUTCFullYear();
+        var mm = String(d.getUTCMonth() + 1);
+        if (mm.length < 2) mm = "0" + mm;
+        var dd = String(d.getUTCDate());
+        if (dd.length < 2) dd = "0" + dd;
+        return yyyy + "-" + mm + "-" + dd;
+      }
+      return String(val);
+    },
+
     _queryAllPaged: function (url, whereClause, geomExtent) {
       var all = [];
       var fetchPage = lang.hitch(this, function (offset) {
@@ -690,7 +918,7 @@ define([
         }, { usePost: true }).then(function (res) {
           var feats = res.features || [];
           all = all.concat(feats);
-          if (feats.length >= 2000 || res.exceededTransferLimit) {
+          if (feats.length > 0 && (feats.length >= 2000 || res.exceededTransferLimit)) {
             return fetchPage(offset + feats.length);
           }
           return all;
@@ -705,7 +933,7 @@ define([
         dfd.resolve([]);
         return dfd;
       }
-      // 分批以包絡矩形 / 聯集查詢 0513，避免單次過多頂點或超過 2000 筆限制
+      // 分批以聯集查詢 0513，並於單批達上限時自動分頁補齊
       var chunkSize = 40;
       var chunks = [];
       for (var i = 0; i < polys3826.length; i += chunkSize) {
@@ -718,35 +946,49 @@ define([
         if (idx >= chunks.length) {
           return Object.keys(parcelMap).map(function (k) { return parcelMap[k]; });
         }
-        var batch = chunks[idx++];
-        this._setSettleStatus("正在對位 0513 申報地籍（批次 " + idx + " / " + chunks.length + "）...", false);
+        var batchIdx = idx++;
+        var batch = chunks[batchIdx];
+        this._setSettleStatus("正在對位 0513 申報地籍（批次 " + (batchIdx + 1) + " / " + chunks.length + "）...", false);
         var unionGeom = batch.length === 1 ? batch[0] : geometryEngine.union(batch);
         if (!unionGeom || !unionGeom.rings) {
           return runNext();
         }
-        return esriRequest({
-          url: this.config.parcelLayerUrl + "/query",
-          content: {
-            f: "json",
-            where: "1=1",
-            geometry: JSON.stringify({ rings: unionGeom.rings, spatialReference: { wkid: 3826 } }),
-            geometryType: "esriGeometryPolygon",
-            inSR: "3826",
-            spatialRel: "esriSpatialRelIntersects",
-            outFields: "objectid,地籍地址,農產品經營者類別,證書字號_有機,證書字號_轉型期,分管序號,坵塊序號,面積,產品範圍",
-            returnGeometry: "true",
-            outSR: "3826"
-          },
-          handleAs: "json"
-        }, { usePost: true }).then(function (res) {
-          (res.features || []).forEach(function (f) {
-            var oid = f.attributes.objectid || f.attributes.OBJECTID;
-            if (!parcelMap[oid]) {
-              parcelMap[oid] = f;
+        var geomJson = JSON.stringify({ rings: unionGeom.rings, spatialReference: { wkid: 3826 } });
+
+        var fetchBatchPage = lang.hitch(this, function (offset) {
+          return esriRequest({
+            url: this.config.parcelLayerUrl + "/query",
+            content: {
+              f: "json",
+              where: "1=1",
+              geometry: geomJson,
+              geometryType: "esriGeometryPolygon",
+              inSR: "3826",
+              spatialRel: "esriSpatialRelIntersects",
+              outFields: "*",
+              returnGeometry: "true",
+              outSR: "3826",
+              orderByFields: "objectid ASC",
+              resultOffset: offset,
+              resultRecordCount: 2000
+            },
+            handleAs: "json"
+          }, { usePost: true }).then(function (res) {
+            var feats = res.features || [];
+            feats.forEach(function (f) {
+              var oid = f.attributes.objectid !== undefined ? f.attributes.objectid : f.attributes.OBJECTID;
+              if (oid !== undefined && !parcelMap[oid]) {
+                parcelMap[oid] = f;
+              }
+            });
+            if (feats.length > 0 && (feats.length >= 2000 || res.exceededTransferLimit)) {
+              return fetchBatchPage(offset + feats.length);
             }
+            return runNext();
           });
-          return runNext();
         });
+
+        return fetchBatchPage(0);
       });
       return runNext();
     },
@@ -754,7 +996,8 @@ define([
     _onRunSettlement: function () {
       var src = this.selectDataSource.value;
       var scope = this.selectScope.value;
-      var sliverM2 = Math.max(0, parseFloat(this.inputSliverM2.value) || 0);
+      var thresholds = this._getThresholdSettings();
+      var attributionMode = this.selectAttributionMode ? this.selectAttributionMode.value : "threshold";
       var orangeUrl = src === "test" ? this.config.orangeTestUrl : this.config.orangeProdUrl;
       var greenUrl = src === "test" ? this.config.greenTestUrl : this.config.greenProdUrl;
       var extentArg = scope === "extent" ? this.map.extent : null;
@@ -791,7 +1034,7 @@ define([
         }));
 
         return this._queryParcelsForPolys(allPolys).then(lang.hitch(this, function (parcelFeats) {
-          this._computeSettlementTables(orangeFeats, greenFeats, parcelFeats, sliverM2);
+          this._computeSettlementTables(orangeFeats, greenFeats, parcelFeats, thresholds, attributionMode);
           this.btnRunSettle.disabled = false;
         }));
       })).otherwise(lang.hitch(this, function (err) {
@@ -800,7 +1043,7 @@ define([
       }));
     },
 
-    _computeSettlementTables: function (orangeFeats, greenFeats, parcelFeats, sliverM2) {
+    _computeSettlementTables: function (orangeFeats, greenFeats, parcelFeats, thresholds, attributionMode) {
       // 依地籍地址分組 0513 幾何與申報列
       var addrGroups = {};
       parcelFeats.forEach(lang.hitch(this, function (pf) {
@@ -834,9 +1077,10 @@ define([
       var matchDrawn = lang.hitch(this, function (feats, kindLabel) {
         feats.forEach(lang.hitch(this, function (f) {
           var attrs = f.attributes || {};
-          var oid = attrs.objectid || attrs.OBJECTID;
+          var oid = attrs.objectid !== undefined ? attrs.objectid : attrs.OBJECTID;
           var p3826 = f._p3826;
-          var drawAreaHa = this._planarAreaM2(p3826) / 10000.0;
+          var drawM2 = this._planarAreaM2(p3826);
+          var drawAreaHa = drawM2 / 10000.0;
           var resVal = attrs["抽查結果"] || "(未選)";
           var isDeduct = (kindLabel === "橘框" && resVal !== "合格");
           var reason = kindLabel === "橘框"
@@ -849,13 +1093,14 @@ define([
             detailRows.push({
               圖層類別: kindLabel, OBJECTID: oid, 抽查結果: resVal,
               繪製總面積_公頃: "0.0000", 對應地籍地址: "(空幾何)", 重疊面積_公頃: "0.0000",
+              "重疊面積_m²": "0.0", "占本圖框比例_%": "0.00",
               是否計入扣除: "否", 原因樣態: reason, 備註: note, 編輯者: editor
             });
             noMatchCount++;
             return;
           }
 
-          var hitAny = false;
+          var hits = [];
           Object.keys(addrGroups).forEach(lang.hitch(this, function (addr) {
             var grp = addrGroups[addr];
             if (!grp.unionGeom || geometryEngine.disjoint(p3826, grp.unionGeom)) {
@@ -863,31 +1108,67 @@ define([
             }
             var inter = geometryEngine.intersect(p3826, grp.unionGeom);
             var interM2 = this._planarAreaM2(inter);
-            if (interM2 <= 0) {
+            if (interM2 <= 1e-6) {
               return;
             }
-            var isSliver = interM2 < sliverM2;
-            hitAny = true;
-            var interHa = interM2 / 10000.0;
+            var pct = drawM2 > 0 ? (interM2 / drawM2) * 100.0 : 0;
+            hits.push({
+              addr: addr,
+              inter: inter,
+              interM2: interM2,
+              pct: pct
+            });
+          }));
+
+          if (hits.length === 0) {
+            noMatchCount++;
+            detailRows.push({
+              圖層類別: kindLabel, OBJECTID: oid, 抽查結果: resVal,
+              繪製總面積_公頃: drawAreaHa.toFixed(4), 對應地籍地址: "(未對到0513地籍)",
+              重疊面積_公頃: "0.0000", "重疊面積_m²": "0.0", "占本圖框比例_%": "0.00",
+              是否計入扣除: "待人工確認",
+              原因樣態: reason, 備註: note, 編輯者: editor
+            });
+            return;
+          }
+
+          hits.sort(function (a, b) { return b.interM2 - a.interM2; });
+
+          hits.forEach(lang.hitch(this, function (hit, hitIdx) {
+            var interHa = hit.interM2 / 10000.0;
+            var skipReason = null;
+            if (attributionMode === "dominant") {
+              if (hitIdx > 0) {
+                skipReason = "略過(非最大重疊地籍)";
+              } else if (hit.interM2 < thresholds.minSliverM2) {
+                skipReason = "略過(壓邊<" + thresholds.minSliverM2 + "m²)";
+              }
+            } else {
+              if (this._isProtrusionSliver(hit.interM2, hit.pct, thresholds)) {
+                skipReason = "略過(壓邊誤差)";
+              }
+            }
 
             detailRows.push({
               圖層類別: kindLabel,
               OBJECTID: oid,
               抽查結果: resVal,
               繪製總面積_公頃: drawAreaHa.toFixed(4),
-              對應地籍地址: addr,
+              對應地籍地址: hit.addr,
               重疊面積_公頃: interHa.toFixed(4),
-              是否計入扣除: isSliver ? "略過(壓邊<" + sliverM2 + "m²)" : (isDeduct ? "是(扣除)" : "否(合格/調整)"),
+              "重疊面積_m²": hit.interM2.toFixed(2),
+              "占本圖框比例_%": hit.pct.toFixed(2),
+              是否計入扣除: skipReason || (isDeduct ? "是(扣除)" : "否(合格/調整)"),
               原因樣態: reason,
               備註: note,
               編輯者: editor
             });
 
-            if (isSliver) {
+            if (skipReason) {
               return;
             }
-            if (!addrResults[addr]) {
-              addrResults[addr] = {
+            if (!addrResults[hit.addr]) {
+              addrResults[hit.addr] = {
                 deductClips: [],
                 greenClips: [],
                 reasons: [],
@@ -896,37 +1177,30 @@ define([
                 greenReasons: []
               };
             }
-            var ar = addrResults[addr];
+            var ar = addrResults[hit.addr];
             if (isDeduct) {
-              ar.deductClips.push(inter);
+              ar.deductClips.push(hit.inter);
               if (reason && ar.reasons.indexOf(reason) < 0) ar.reasons.push(reason);
               if (note && ar.notes.indexOf(note) < 0) ar.notes.push(note);
             } else {
-              ar.greenClips.push(inter);
+              ar.greenClips.push(hit.inter);
               if (reason && ar.greenReasons.indexOf(reason) < 0) ar.greenReasons.push(reason);
             }
             if (editor && ar.editors.indexOf(editor) < 0) ar.editors.push(editor);
           }));
-
-          if (!hitAny) {
-            noMatchCount++;
-            detailRows.push({
-              圖層類別: kindLabel, OBJECTID: oid, 抽查結果: resVal,
-              繪製總面積_公頃: drawAreaHa.toFixed(4), 對應地籍地址: "(未對到0513地籍)",
-              重疊面積_公頃: "0.0000", 是否計入扣除: "待人工確認",
-              原因樣態: reason, 備註: note, 編輯者: editor
-            });
-          }
         }));
       });
 
       matchDrawn(orangeFeats, "橘框");
       matchDrawn(greenFeats, "綠框");
 
-      // 彙整地籍結算總表（同地號扣除框先 union 去重複重疊！）
+      // 彙整地籍結算總表（先輸出 0513 全部申報欄位，最後接上計算與彙整結果）
       var summaryRows = [];
       var totalDeductHa = 0;
       var matchedAddrs = Object.keys(addrResults);
+      var valOrEmpty = function (v) {
+        return (v === null || v === undefined) ? "" : v;
+      };
 
       matchedAddrs.forEach(lang.hitch(this, function (addr) {
         var ar = addrResults[addr];
@@ -948,17 +1222,29 @@ define([
         var modeTag = (greenHa > 0 && deductHa > 0) ? "綠框調整+橘框扣除"
           : (greenHa > 0 ? "僅綠框合格/調整" : "僅橘框扣除");
 
-        grp.rows.forEach(function (r) {
+        grp.rows.forEach(lang.hitch(this, function (r) {
           var decl = (r["面積"] !== null && r["面積"] !== undefined) ? Number(r["面積"]) : null;
-          var afterDecl = decl !== null ? Math.max(0, decl - deductHa).toFixed(4) : "";
+          var afterDecl = decl !== null && !isNaN(decl) ? Math.max(0, decl - deductHa).toFixed(4) : "";
           var afterGreen = greenHa > 0 ? Math.max(0, greenHa - deductInGreenHa).toFixed(4) : "";
+          var rowOid = (r.objectid !== null && r.objectid !== undefined) ? r.objectid : valOrEmpty(r.OBJECTID);
+
           summaryRows.push({
-            地籍地址: addr,
+            objectid: rowOid,
+            地籍地址: valOrEmpty(r["地籍地址"]) || addr,
+            農產品經營者類別: valOrEmpty(r["農產品經營者類別"]),
+            證書字號_有機: valOrEmpty(r["證書字號_有機"]),
+            證書字號_轉型期: valOrEmpty(r["證書字號_轉型期"]),
+            首次通過驗證日: this._formatUtcDate(r["首次通過驗證日"]),
+            首次通過登錄日: this._formatUtcDate(r["首次通過登錄日"]),
+            證書效期_友善效期: this._formatUtcDate(r["證書效期_友善效期"]),
+            驗證狀態_友善狀態: valOrEmpty(r["驗證狀態_友善狀態"]),
+            分管序號: valOrEmpty(r["分管序號"]),
+            坵塊序號: valOrEmpty(r["坵塊序號"]),
+            面積: valOrEmpty(r["面積"]),
+            產品範圍: valOrEmpty(r["產品範圍"]),
+            統一名稱: valOrEmpty(r["統一名稱"]),
+            實際種植面積: valOrEmpty(r["實際種植面積"]),
             同地號0513筆數: grp.rows.length,
-            分管序號: r["分管序號"] || "",
-            經營者類別: r["農產品經營者類別"] || "",
-            證書字號: r["證書字號_有機"] || r["證書字號_轉型期"] || "",
-            申報面積_公頃: decl !== null ? decl.toFixed(4) : "",
             處理模式: modeTag,
             綠框調整面積_公頃: greenHa > 0 ? greenHa.toFixed(4) : "",
             實際扣除面積_公頃: deductHa.toFixed(4),
@@ -969,7 +1255,7 @@ define([
             審核備註彙整: ar.notes.join("；"),
             編輯者: ar.editors.join("、")
           });
-        });
+        }));
       }));
 
       this._lastSettleSummary = summaryRows;
@@ -987,17 +1273,45 @@ define([
 
     _onDownloadSummaryCsv: function () {
       if (!this._lastSettleSummary || !this._lastSettleSummary.length) {
+        this._setSettleStatus("沒有符合門檻的對位地籍可匯出總表（可先下載明細表查看原因）。", false);
         return;
       }
-      var headers = ["地籍地址", "同地號0513筆數", "分管序號", "經營者類別", "證書字號", "申報面積_公頃", "處理模式", "綠框調整面積_公頃", "實際扣除面積_公頃", "依申報扣除後面積_公頃", "依綠框扣除後面積_公頃", "扣除原因彙整", "綠框調整意見", "審核備註彙整", "編輯者"];
+      var headers = [
+        "objectid",
+        "地籍地址",
+        "農產品經營者類別",
+        "證書字號_有機",
+        "證書字號_轉型期",
+        "首次通過驗證日",
+        "首次通過登錄日",
+        "證書效期_友善效期",
+        "驗證狀態_友善狀態",
+        "分管序號",
+        "坵塊序號",
+        "面積",
+        "產品範圍",
+        "統一名稱",
+        "實際種植面積",
+        "同地號0513筆數",
+        "處理模式",
+        "綠框調整面積_公頃",
+        "實際扣除面積_公頃",
+        "依申報扣除後面積_公頃",
+        "依綠框扣除後面積_公頃",
+        "扣除原因彙整",
+        "綠框調整意見",
+        "審核備註彙整",
+        "編輯者"
+      ];
       this._downloadCsv(headers, this._lastSettleSummary, "有機抽查_地籍核定結算總表.csv");
     },
 
     _onDownloadDetailCsv: function () {
       if (!this._lastSettleDetails || !this._lastSettleDetails.length) {
+        this._setSettleStatus("目前沒有對位明細資料可下載。", false);
         return;
       }
-      var headers = ["圖層類別", "OBJECTID", "抽查結果", "繪製總面積_公頃", "對應地籍地址", "重疊面積_公頃", "是否計入扣除", "原因樣態", "備註", "編輯者"];
+      var headers = ["圖層類別", "OBJECTID", "抽查結果", "繪製總面積_公頃", "對應地籍地址", "重疊面積_公頃", "重疊面積_m²", "占本圖框比例_%", "是否計入扣除", "原因樣態", "備註", "編輯者"];
       this._downloadCsv(headers, this._lastSettleDetails, "有機抽查_繪製與地籍對位明細.csv");
     },
 
