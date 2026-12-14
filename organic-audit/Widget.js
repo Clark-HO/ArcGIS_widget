@@ -69,6 +69,11 @@ define([
     _previewFailed: false,
     _signedInCredential: null,
     _resolvedUsername: null,
+    _SNAP_RECOMMEND_SCALE: 2500,
+    _snapTooltipNode: null,
+    _snapMoveHandle: null,
+    _snapOutHandle: null,
+    _snappingConfigured: false,
 
     postCreate: function () {
       this.inherited(arguments);
@@ -95,6 +100,10 @@ define([
       this._updateUserStrip();
       this._initUserIdentity();
       this._prefetchAllLayerMeta();
+      if (this.map && typeof this.map.on === "function") {
+        this.own(this.map.on("zoom-end", lang.hitch(this, this._updateScaleSnapWarning)));
+      }
+      this._ensureSnappingEnabled();
     },
 
     onSignIn: function (credential) {
@@ -121,6 +130,10 @@ define([
     destroy: function () {
       this._deactivateToolbars();
       this._setWebMapPopupEnabled(true);
+      if (this._snapTooltipNode && this._snapTooltipNode.parentNode) {
+        this._snapTooltipNode.parentNode.removeChild(this._snapTooltipNode);
+      }
+      this._snapTooltipNode = null;
       if (this._sketchLayer && this.map) {
         this.map.removeLayer(this._sketchLayer);
       }
@@ -160,6 +173,8 @@ define([
       this._isDrawingActive = false;
       this._isPickingActive = false;
       this._isEditingActive = false;
+      this._unbindSnapCursorHints();
+      this._updateScaleSnapWarning();
       if (this._drawToolbar) {
         this._drawToolbar.deactivate();
       }
@@ -169,6 +184,102 @@ define([
       if (this._mapClickHandle) {
         this._mapClickHandle.remove();
         this._mapClickHandle = null;
+      }
+    },
+
+    _ensureSnappingEnabled: function () {
+      if (this._snappingConfigured) {
+        return;
+      }
+      try {
+        if (this.map && typeof this.map.enableSnapping === "function") {
+          this.map.enableSnapping({ alwaysSnap: false, tolerance: 12 });
+          this._snappingConfigured = true;
+        }
+      } catch (e) {}
+    },
+
+    _getSnapCursorHint: function (scale, ctrlKey) {
+      if (ctrlKey) {
+        return { text: "已啟用邊線吸附（放開 Ctrl 取消）", cls: "oa-snap-tooltip is-snapping" };
+      }
+      if (scale && scale > this._SNAP_RECOMMEND_SCALE) {
+        return { text: "目前比例尺較小，建議先放大再按住 Ctrl 吸附邊線", cls: "oa-snap-tooltip is-warn" };
+      }
+      return { text: "按住 Ctrl 可吸附地籍邊線／節點", cls: "oa-snap-tooltip" };
+    },
+
+    _showSnapTooltip: function (evt) {
+      if (typeof document === "undefined" || !document.body) {
+        return;
+      }
+      if (!this._snapTooltipNode) {
+        this._snapTooltipNode = document.createElement("div");
+        this._snapTooltipNode.className = "oa-snap-tooltip";
+        this._snapTooltipNode.style.display = "none";
+        document.body.appendChild(this._snapTooltipNode);
+      }
+      var scale = (this.map && typeof this.map.getScale === "function") ? Math.round(this.map.getScale() || 0) : 0;
+      var hint = this._getSnapCursorHint(scale, Boolean(evt && evt.ctrlKey));
+      this._snapTooltipNode.textContent = hint.text;
+      this._snapTooltipNode.className = hint.cls;
+      var cx = (evt && typeof evt.clientX === "number") ? evt.clientX : 0;
+      var cy = (evt && typeof evt.clientY === "number") ? evt.clientY : 0;
+      this._snapTooltipNode.style.left = (cx + 14) + "px";
+      this._snapTooltipNode.style.top = (cy + 16) + "px";
+      this._snapTooltipNode.style.display = "block";
+    },
+
+    _hideSnapTooltip: function () {
+      if (this._snapTooltipNode) {
+        this._snapTooltipNode.style.display = "none";
+      }
+    },
+
+    _bindSnapCursorHints: function () {
+      this._unbindSnapCursorHints();
+      if (this.map && typeof this.map.on === "function") {
+        this._snapMoveHandle = this.map.on("mouse-move", lang.hitch(this, function (evt) {
+          if (this._isDrawingActive || this._isEditingActive) {
+            this._showSnapTooltip(evt);
+          } else {
+            this._hideSnapTooltip();
+          }
+        }));
+        this._snapOutHandle = this.map.on("mouse-out", lang.hitch(this, this._hideSnapTooltip));
+      }
+    },
+
+    _unbindSnapCursorHints: function () {
+      if (this._snapMoveHandle) {
+        this._snapMoveHandle.remove();
+        this._snapMoveHandle = null;
+      }
+      if (this._snapOutHandle) {
+        this._snapOutHandle.remove();
+        this._snapOutHandle = null;
+      }
+      this._hideSnapTooltip();
+    },
+
+    _updateScaleSnapWarning: function () {
+      if (!this.scaleWarnBox || !this.scaleWarnText) {
+        return;
+      }
+      if ((this._isDrawingActive || this._isEditingActive) && this.map && typeof this.map.getScale === "function") {
+        var scale = Math.round(this.map.getScale() || 0);
+        if (scale > this._SNAP_RECOMMEND_SCALE) {
+          this.scaleWarnText.textContent = "目前比例尺約 1:" + scale.toLocaleString() + "，按住 Ctrl 吸附邊線精準度較低，建議先放大至 1:2,500 以內。";
+          this.scaleWarnBox.style.display = "flex";
+          return;
+        }
+      }
+      this.scaleWarnBox.style.display = "none";
+    },
+
+    _onZoomToSnapScale: function () {
+      if (this.map && typeof this.map.setScale === "function") {
+        this.map.setScale(1500);
       }
     },
 
@@ -625,7 +736,10 @@ define([
       this.btnDeleteFeature.style.display = "none";
       this.editTargetMeta.textContent = "模式：新增";
       this._setDrawStatus("", false);
-      this.drawHintText.textContent = "請在地圖上左鍵逐點勾勒範圍，雙擊完成（Esc 取消目前草稿，點「清除」退出繪製）。";
+      this.drawHintText.textContent = "請在地圖左鍵逐點勾勒（按住 Ctrl 可吸附地籍邊線），雙擊完成；Esc 取消草稿。";
+      this._ensureSnappingEnabled();
+      this._bindSnapCursorHints();
+      this._updateScaleSnapWarning();
       this._drawToolbar.activate(Draw.POLYGON);
     },
 
@@ -717,12 +831,15 @@ define([
         this._setActionButtonState("pick");
         this._isEditingActive = true;
         this._setWebMapPopupEnabled(false);
+        this._ensureSnappingEnabled();
+        this._bindSnapCursorHints();
+        this._updateScaleSnapWarning();
         this._editToolbar.activate(Edit.EDIT_VERTICES | Edit.MOVE, this._sketchLayer.graphics[0]);
       } else {
         this._setActionButtonState(null);
         this._setWebMapPopupEnabled(true);
       }
-      this.drawHintText.textContent = "已載入 OID " + this._editingOid + "，可直接拖曳頂點或修改屬性後儲存（編輯期間已暫停地圖 Pop-up）。";
+      this.drawHintText.textContent = "已載入 OID " + this._editingOid + "，可拖曳頂點（按住 Ctrl 可吸附邊線）或修改屬性後儲存。";
       this._setDrawStatus("", false);
     },
 
@@ -730,6 +847,8 @@ define([
       this._isDrawingActive = false;
       this._drawToolbar.deactivate();
       this._setActionButtonState(null);
+      this._unbindSnapCursorHints();
+      this._updateScaleSnapWarning();
       this._schedulePopupRestore(350);
       if (!evt || !evt.geometry || !evt.geometry.rings || !evt.geometry.rings.length) {
         this.drawHintText.textContent = "未取得有效多邊形，請重新繪製。";

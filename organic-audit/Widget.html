@@ -29,6 +29,10 @@
         <button type="button" class="oa-btn oa-btn-ghost" data-dojo-attach-point="btnCancelDraw" data-dojo-attach-event="onclick:_onResetDraft">清除</button>
       </div>
       <div class="oa-hint" data-dojo-attach-point="drawHintText">點「在地圖畫新範圍」後於圖面左鍵逐點勾勒，雙擊完成。</div>
+      <div class="oa-scale-warn" data-dojo-attach-point="scaleWarnBox" style="display:none;">
+        <span data-dojo-attach-point="scaleWarnText"></span>
+        <button type="button" class="oa-btn oa-btn-xs" data-dojo-attach-event="onclick:_onZoomToSnapScale">放大至 1:1,500</button>
+      </div>
     </div>
 
     <!-- 即時計算與對位結果 -->

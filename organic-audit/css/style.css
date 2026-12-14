@@ -161,6 +161,49 @@
   color: #475569;
 }
 
+.oa-btn-xs {
+  padding: 3px 7px;
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.oa-scale-warn {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+  border-radius: 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.oa-snap-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  background: rgba(15, 23, 42, 0.88);
+  color: #ffffff;
+  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+.oa-snap-tooltip.is-snapping {
+  background: rgba(15, 118, 110, 0.94);
+}
+
+.oa-snap-tooltip.is-warn {
+  background: rgba(180, 83, 9, 0.94);
+}
+
 .oa-hint {
   margin-top: 5px;
   font-size: 11.5px;
