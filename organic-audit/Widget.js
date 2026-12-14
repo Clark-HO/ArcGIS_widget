@@ -114,6 +114,7 @@ define([
 
     onClose: function () {
       this._deactivateToolbars();
+      this._setActionButtonState(null);
       this._setWebMapPopupEnabled(true);
     },
 
@@ -535,6 +536,7 @@ define([
 
     _onSwitchTabExport: function () {
       this._deactivateToolbars();
+      this._setActionButtonState(null);
       this._setWebMapPopupEnabled(true);
       this.tabDrawBtn.className = "oa-tab";
       this.tabExportBtn.className = "oa-tab is-active";
@@ -605,8 +607,18 @@ define([
     },
 
     // ====== 繪製與選取圖框 ======
+    _setActionButtonState: function (activeAction) {
+      if (this.btnStartDraw) {
+        this.btnStartDraw.className = activeAction === "draw" ? "oa-btn oa-btn-primary" : "oa-btn";
+      }
+      if (this.btnPickFeature) {
+        this.btnPickFeature.className = activeAction === "pick" ? "oa-btn oa-btn-primary" : "oa-btn";
+      }
+    },
+
     _onStartDraw: function () {
       this._deactivateToolbars();
+      this._setActionButtonState("draw");
       this._isDrawingActive = true;
       this._setWebMapPopupEnabled(false);
       this._editingOid = null;
@@ -619,6 +631,7 @@ define([
 
     _onPickFeature: function () {
       this._deactivateToolbars();
+      this._setActionButtonState("pick");
       this._isPickingActive = true;
       this._setWebMapPopupEnabled(false);
       this._setDrawStatus("", false);
@@ -701,10 +714,12 @@ define([
       this._updateUserStrip();
       this._processGeometry(feat.geometry);
       if (this._sketchLayer.graphics.length > 0) {
+        this._setActionButtonState("pick");
         this._isEditingActive = true;
         this._setWebMapPopupEnabled(false);
         this._editToolbar.activate(Edit.EDIT_VERTICES | Edit.MOVE, this._sketchLayer.graphics[0]);
       } else {
+        this._setActionButtonState(null);
         this._setWebMapPopupEnabled(true);
       }
       this.drawHintText.textContent = "已載入 OID " + this._editingOid + "，可直接拖曳頂點或修改屬性後儲存（編輯期間已暫停地圖 Pop-up）。";
@@ -714,6 +729,7 @@ define([
     _onDrawComplete: function (evt) {
       this._isDrawingActive = false;
       this._drawToolbar.deactivate();
+      this._setActionButtonState(null);
       this._schedulePopupRestore(350);
       if (!evt || !evt.geometry || !evt.geometry.rings || !evt.geometry.rings.length) {
         this.drawHintText.textContent = "未取得有效多邊形，請重新繪製。";
@@ -873,6 +889,7 @@ define([
 
     _onResetDraft: function () {
       this._deactivateToolbars();
+      this._setActionButtonState(null);
       this._setWebMapPopupEnabled(true);
       this._previewQuerySeq++;
       this._previewParcelItems = [];

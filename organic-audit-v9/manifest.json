@@ -1,0 +1,24 @@
+{
+  "name": "OrganicAudit",
+  "2D": true,
+  "3D": false,
+  "platform": "HTML",
+  "version": "2.33",
+  "wabVersion": "2.33",
+  "author": "PigGeofence",
+  "description": "有機農業獎勵及補貼抽查整合工具：支援雙模式繪製（橘框扣除／綠框合格調整）、EPSG:3826 即時面積與地籍對位、以及一鍵空間結算下載 CSV。",
+  "copyright": "",
+  "license": "http://www.apache.org/licenses/LICENSE-2.0",
+  "properties": {
+    "inPanel": true,
+    "hasLocale": true,
+    "hasStyle": true,
+    "hasConfig": true,
+    "hasUIFile": true,
+    "hasSettingPage": false,
+    "hasSettingUIFile": false,
+    "hasSettingLocale": false,
+    "hasSettingStyle": false,
+    "IsController": false
+  }
+}
