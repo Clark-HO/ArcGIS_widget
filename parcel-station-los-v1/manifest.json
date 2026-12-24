@@ -2,7 +2,7 @@
   "name": "parcel-station-los",
   "label": "坵塊與測站視線",
   "type": "widget",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "exbVersion": "1.17.0",
   "author": "PigGeofence",
   "description": "依測站距離、沿線起伏或遮蔽高度替坵塊與連線上色，點選後顯示地形剖面圖。",
